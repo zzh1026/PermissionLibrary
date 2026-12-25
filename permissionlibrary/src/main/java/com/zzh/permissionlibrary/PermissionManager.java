@@ -2,10 +2,15 @@ package com.zzh.permissionlibrary;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.provider.Settings;
+
+import androidx.core.content.ContextCompat;
 
 import com.yanzhenjie.permission.AndPermission;
 import com.zzh.permissionlibrary.PermissionListener.OnPermissionListener;
-import com.zzh.permissionlibrary.PermissionListener.RequestListener;
 import com.zzh.permissionlibrary.PermissionListener.RequestRationaleListener;
 import com.zzh.permissionlibrary.permissionconfig.Common;
 import com.zzh.permissionlibrary.permissionconfig.PermissionInfo;
@@ -17,8 +22,6 @@ import com.zzh.permissionlibrary.suggestdialog.view.PermissionItem;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-
-import static com.yanzhenjie.permission.AndPermission.hasPermission;
 
 /**
  * ---------------------------
@@ -116,11 +119,27 @@ public class PermissionManager {
      * @param permissionArrays 要请求的权限列表
      */
     public void requestPermission(Context mContext, int requestCode, String[] permissionArrays, OnPermissionListener listener) {
+        // AndPermission 2.x replaces requestCode/callback() with runtime() and actions.
+        // Keep the public requestCode by forwarding it to the existing listener.
         AndPermission.with(mContext)
-                .requestCode(requestCode)
+                .runtime()
                 .permission(permissionArrays)
                 .rationale(new RequestRationaleListener(mContext))
-                .callback(new RequestListener(mContext, listener))
+                .onGranted(grantPermissions -> {
+                    if (listener != null) {
+                        listener.onSucceed(requestCode, grantPermissions);
+                    }
+                })
+                .onDenied(deniedPermissions -> {
+                    if (listener == null) {
+                        return;
+                    }
+                    if (PermissionManager.hasPermissions(mContext, deniedPermissions)) {
+                        listener.onSucceed(requestCode, deniedPermissions);
+                    } else {
+                        listener.onFailed(requestCode, deniedPermissions);
+                    }
+                })
                 .start();
     }
 
@@ -130,7 +149,7 @@ public class PermissionManager {
      * @param mContext
      */
     public static void showSettingDialog(Context mContext) {
-        AndPermission.defaultSettingDialog(mContext).show();
+        openApplicationSettings(mContext);
     }
 
     /**
@@ -142,11 +161,9 @@ public class PermissionManager {
      * @param positiveButtonText
      */
     public static void showSettingDialog(Activity mActivity, String title, String message, String positiveButtonText) {
-        AndPermission.defaultSettingDialog(mActivity, DEFAULT_SETTING_DIALOG_REQUESTCODE)
-                .setTitle(title)
-                .setMessage(message)
-                .setPositiveButton(positiveButtonText)
-                .show();
+        // AndPermission 2.x no longer exposes the old configurable dialog. Preserve the
+        // method and direct the caller to the app details page; callers own custom UI text.
+        openApplicationSettings(mActivity);
     }
 
     /**
@@ -175,7 +192,22 @@ public class PermissionManager {
     }
 
     public static boolean hasPermissions(Context mContext, List<String> permissions) {
-        return AndPermission.hasPermission(mContext, permissions);
+        for (String permission : permissions) {
+            if (ContextCompat.checkSelfPermission(mContext, permission)
+                    != PackageManager.PERMISSION_GRANTED) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void openApplicationSettings(Context context) {
+        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        intent.setData(Uri.fromParts("package", context.getPackageName(), null));
+        if (!(context instanceof Activity)) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        context.startActivity(intent);
     }
 }
 

@@ -2,9 +2,10 @@ package com.zzh.permissionlibrary.PermissionListener;
 
 import android.content.Context;
 
-import com.yanzhenjie.permission.AndPermission;
 import com.yanzhenjie.permission.Rationale;
-import com.yanzhenjie.permission.RationaleListener;
+import com.yanzhenjie.permission.RequestExecutor;
+
+import java.util.List;
 
 /**
  * ---------------------------
@@ -12,7 +13,7 @@ import com.yanzhenjie.permission.RationaleListener;
  * Created by zhaozh on 2017/8/28.
  */
 
-public class RequestRationaleListener implements RationaleListener {
+public class RequestRationaleListener implements Rationale<List<String>> {
 
     private Context mContext;
 
@@ -21,8 +22,9 @@ public class RequestRationaleListener implements RationaleListener {
     }
 
     @Override
-    public void showRequestPermissionRationale(int requestCode, Rationale rationale) {
-        // 此对话框可以自定义，调用rationale.resume()就可以继续申请。
-        AndPermission.rationaleDialog(mContext, rationale).show();
+    public void showRationale(Context context, List<String> permissions, RequestExecutor executor) {
+        // The old rationaleDialog() helper was removed in AndPermission 2.x. Continue by
+        // default to preserve the old helper's behavior; apps may replace this class with UI.
+        executor.execute();
     }
 }
