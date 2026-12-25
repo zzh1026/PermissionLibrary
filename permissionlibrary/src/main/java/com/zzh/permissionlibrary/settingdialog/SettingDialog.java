@@ -1,9 +1,10 @@
 package com.zzh.permissionlibrary.settingdialog;
 
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.Settings;
 
-import com.yanzhenjie.permission.AndPermission;
-import com.yanzhenjie.permission.SettingService;
 
 /**
  * ---------------------------
@@ -14,19 +15,22 @@ import com.yanzhenjie.permission.SettingService;
  */
 
 public class SettingDialog implements SettingEventCallback {
-    private SettingService settingService;
+    private final Context context;
 
     public SettingDialog(Context mContext) {
-        settingService = AndPermission.defineSettingDialog(mContext);
+        context = mContext;
     }
 
     @Override
     public void execute() {
-        settingService.execute();
+        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        intent.setData(Uri.fromParts("package", context.getPackageName(), null));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity(intent);
     }
 
     @Override
     public void cancel() {
-        settingService.cancel();
+        // Retained for source compatibility; there is no pending request to cancel in 2.x.
     }
 }
