@@ -1,11 +1,9 @@
 package com.zzh.permissionlibrary.PermissionListener;
 
+import android.app.Activity;
 import android.content.Context;
 
-import com.yanzhenjie.permission.Rationale;
-import com.yanzhenjie.permission.RequestExecutor;
-
-import java.util.List;
+import androidx.core.app.ActivityCompat;
 
 /**
  * ---------------------------
@@ -13,18 +11,28 @@ import java.util.List;
  * Created by zhaozh on 2017/8/28.
  */
 
-public class RequestRationaleListener implements Rationale<List<String>> {
+public class RequestRationaleListener {
 
-    private Context mContext;
-
-    public RequestRationaleListener(Context mContext) {
-        this.mContext = mContext;
+    /**
+     * Retained for source compatibility with the former listener type. The native implementation
+     * receives the Activity when checking a rationale, so this context is not stored.
+     */
+    public RequestRationaleListener(Context context) {
     }
 
-    @Override
-    public void showRationale(Context context, List<String> permissions, RequestExecutor executor) {
-        // The old rationaleDialog() helper was removed in AndPermission 2.x. Continue by
-        // default to preserve the old helper's behavior; apps may replace this class with UI.
-        executor.execute();
+    public RequestRationaleListener() {
+    }
+
+    /**
+     * Reports whether Android recommends explaining at least one requested permission before
+     * showing the system dialog again. The library does not display a rationale UI itself.
+     */
+    public boolean shouldShowRationale(Activity activity, String[] permissions) {
+        for (String permission : permissions) {
+            if (ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

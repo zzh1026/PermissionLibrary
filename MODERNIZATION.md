@@ -101,3 +101,25 @@
 - 本机没有 JDK/Android SDK，按约束未下载依赖、未执行 Gradle Sync 或编译。仅完成静态检查。
 - AndPermission `2.0.3` 的公开资料通常标注其工件位于已关闭的 JCenter，而本次按要求只保留 Google/Maven Central。因此 CI 的依赖解析可能失败；如失败，需要获得发布到 Central 的内部镜像/仓库，或经确认后调整为 Central 可用的版本（例如 2.0.2）或替换实现。不可通过恢复 JCenter 静默解决。
 - targetSdk 34 下存储、媒体、通知与位置权限行为和旧权限组不同；实际设备上应覆盖首次拒绝、永久拒绝、设置页返回、Android 13/14 媒体与通知权限场景。AndPermission 2.0.3 本身也较旧，建议后续评估 AndroidX Activity Result API。
+
+## 2026-12-26 移除 AndPermission 记录
+
+- 已从 `permissionlibrary` 删除 `com.yanzhenjie:permission:2.0.3`，并移除全部 AndPermission 类型与调用。`PermissionInfo` 现在使用 Android 框架的 `Manifest.permission` 常量定义原有权限组；这仅保持旧 API 的映射形状，不改变 Android 13/14 对存储、媒体、位置等权限的实际平台语义。
+- `PermissionManager` 保持既有的公开创建、请求与 `OnPermissionListener` 入口，改用 `ContextCompat.checkSelfPermission`、`ActivityCompat.shouldShowRequestPermissionRationale` 和 `ActivityCompat.requestPermissions`。请求需要传入 `Activity`（或以 `Activity` 创建 manager）；非 Activity context 会抛出 `IllegalArgumentException`，因为原生运行时权限 API 没有可安全附着的 UI 容器。
+- 宿主必须将 Activity 的结果转发给 `PermissionManager`，例如：
+
+  ```java
+  @Override
+  public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+      super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+      PermissionManager.onRequestPermissionsResult(this, requestCode, permissions, grantResults);
+  }
+  ```
+
+  `app` 的 `MainActivity` 已包含该示例。新的静态分发方法返回 `boolean`，以便宿主识别结果是否属于本库。部分授权时会分别以 `onSucceed` 提供已授权列表、以 `onFailed` 提供被拒绝列表；全部已授权的请求会同步成功回调。
+- 设置页跳转继续使用原生 `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`。`RequestRationaleListener` 变为不依赖第三方的 rationale 查询工具；库不会自行展示说明 UI，宿主可在再次请求前自行调用它来决定是否展示说明。
+
+未验证项与风险：
+
+- 本机仍无 JDK/Android SDK，按约束没有执行 Gradle Sync、编译或测试；仅完成静态检查。
+- 原生 `requestPermissions` 的结果必须由宿主 Activity 转发；遗漏转发将导致请求已显示但 `OnPermissionListener` 不会收到异步结果。每个 Activity 同一时间应避免复用相同 requestCode 发起并发请求。

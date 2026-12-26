@@ -16,7 +16,7 @@ public class RequestListener {
 
     /**
      * Compatibility adapter for clients that instantiated this formerly public class.
-     * PermissionManager itself now uses AndPermission 2.x onGranted/onDenied actions.
+     * PermissionManager now dispatches AndroidX permission results directly.
      */
     public RequestListener(int requestCode, OnPermissionListener listener) {
         this.requestCode = requestCode;

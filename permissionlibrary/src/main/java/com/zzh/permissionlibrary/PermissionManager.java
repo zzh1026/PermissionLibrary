@@ -2,14 +2,15 @@ package com.zzh.permissionlibrary;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.provider.Settings;
 
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
-import com.yanzhenjie.permission.AndPermission;
 import com.zzh.permissionlibrary.PermissionListener.OnPermissionListener;
 import com.zzh.permissionlibrary.PermissionListener.RequestRationaleListener;
 import com.zzh.permissionlibrary.permissionconfig.Common;
@@ -21,7 +22,11 @@ import com.zzh.permissionlibrary.suggestdialog.view.PermissionItem;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * ---------------------------
@@ -33,7 +38,8 @@ import java.util.List;
 
 public class PermissionManager {
     private final Context mContext;
-    private static final int DEFAULT_SETTING_DIALOG_REQUESTCODE = 0;
+    private static final Map<Activity, Map<Integer, PendingRequest>> PENDING_REQUESTS =
+            Collections.synchronizedMap(new WeakHashMap<Activity, Map<Integer, PendingRequest>>());
 
     private PermissionManager(Context mContext) {
         this.mContext = mContext;
@@ -119,28 +125,86 @@ public class PermissionManager {
      * @param permissionArrays 要请求的权限列表
      */
     public void requestPermission(Context mContext, int requestCode, String[] permissionArrays, OnPermissionListener listener) {
-        // AndPermission 2.x replaces requestCode/callback() with runtime() and actions.
-        // Keep the public requestCode by forwarding it to the existing listener.
-        AndPermission.with(mContext)
-                .runtime()
-                .permission(permissionArrays)
-                .rationale(new RequestRationaleListener(mContext))
-                .onGranted(grantPermissions -> {
-                    if (listener != null) {
-                        listener.onSucceed(requestCode, grantPermissions);
-                    }
-                })
-                .onDenied(deniedPermissions -> {
-                    if (listener == null) {
-                        return;
-                    }
-                    if (PermissionManager.hasPermissions(mContext, deniedPermissions)) {
-                        listener.onSucceed(requestCode, deniedPermissions);
-                    } else {
-                        listener.onFailed(requestCode, deniedPermissions);
-                    }
-                })
-                .start();
+        Activity activity = findActivity(mContext);
+        if (activity == null) {
+            throw new IllegalArgumentException("Runtime permissions require an Activity context.");
+        }
+        if (permissionArrays == null || permissionArrays.length == 0) {
+            if (listener != null) {
+                listener.onSucceed(requestCode, Collections.<String>emptyList());
+            }
+            return;
+        }
+
+        List<String> deniedPermissions = new ArrayList<>();
+        for (String permission : permissionArrays) {
+            if (ContextCompat.checkSelfPermission(activity, permission)
+                    != PackageManager.PERMISSION_GRANTED) {
+                deniedPermissions.add(permission);
+            }
+        }
+        if (deniedPermissions.isEmpty()) {
+            if (listener != null) {
+                listener.onSucceed(requestCode, Arrays.asList(permissionArrays));
+            }
+            return;
+        }
+
+        // Query the AndroidX rationale API before the system request. Hosts that need custom
+        // explanation UI can use RequestRationaleListener and request again after showing it.
+        new RequestRationaleListener().shouldShowRationale(activity,
+                deniedPermissions.toArray(new String[deniedPermissions.size()]));
+        synchronized (PENDING_REQUESTS) {
+            Map<Integer, PendingRequest> requests = PENDING_REQUESTS.get(activity);
+            if (requests == null) {
+                requests = new HashMap<>();
+                PENDING_REQUESTS.put(activity, requests);
+            }
+            requests.put(requestCode, new PendingRequest(permissionArrays, listener));
+        }
+        ActivityCompat.requestPermissions(activity,
+                deniedPermissions.toArray(new String[deniedPermissions.size()]), requestCode);
+    }
+
+    /**
+     * Dispatch an Activity permission result to a request started by this library.
+     * Call this from the host Activity's onRequestPermissionsResult implementation.
+     *
+     * @return true when the result belonged to PermissionManager.
+     */
+    public static boolean onRequestPermissionsResult(Activity activity, int requestCode,
+                                                     String[] permissions, int[] grantResults) {
+        PendingRequest pendingRequest;
+        synchronized (PENDING_REQUESTS) {
+            Map<Integer, PendingRequest> requests = PENDING_REQUESTS.get(activity);
+            pendingRequest = requests == null ? null : requests.remove(requestCode);
+            if (requests != null && requests.isEmpty()) {
+                PENDING_REQUESTS.remove(activity);
+            }
+        }
+        if (pendingRequest == null) {
+            return false;
+        }
+
+        List<String> grantedPermissions = new ArrayList<>();
+        List<String> deniedPermissions = new ArrayList<>();
+        for (String permission : pendingRequest.permissions) {
+            if (ContextCompat.checkSelfPermission(activity, permission)
+                    == PackageManager.PERMISSION_GRANTED) {
+                grantedPermissions.add(permission);
+            } else {
+                deniedPermissions.add(permission);
+            }
+        }
+        if (pendingRequest.listener != null) {
+            if (!grantedPermissions.isEmpty()) {
+                pendingRequest.listener.onSucceed(requestCode, grantedPermissions);
+            }
+            if (!deniedPermissions.isEmpty()) {
+                pendingRequest.listener.onFailed(requestCode, deniedPermissions);
+            }
+        }
+        return true;
     }
 
     /**
@@ -161,8 +225,7 @@ public class PermissionManager {
      * @param positiveButtonText
      */
     public static void showSettingDialog(Activity mActivity, String title, String message, String positiveButtonText) {
-        // AndPermission 2.x no longer exposes the old configurable dialog. Preserve the
-        // method and direct the caller to the app details page; callers own custom UI text.
+        // Preserve the method and direct the caller to the app details page; callers own custom UI text.
         openApplicationSettings(mActivity);
     }
 
@@ -208,6 +271,30 @@ public class PermissionManager {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }
         context.startActivity(intent);
+    }
+
+    private static Activity findActivity(Context context) {
+        while (context instanceof ContextWrapper) {
+            if (context instanceof Activity) {
+                return (Activity) context;
+            }
+            Context baseContext = ((ContextWrapper) context).getBaseContext();
+            if (baseContext == context) {
+                break;
+            }
+            context = baseContext;
+        }
+        return context instanceof Activity ? (Activity) context : null;
+    }
+
+    private static final class PendingRequest {
+        private final String[] permissions;
+        private final OnPermissionListener listener;
+
+        private PendingRequest(String[] permissions, OnPermissionListener listener) {
+            this.permissions = permissions.clone();
+            this.listener = listener;
+        }
     }
 }
 
